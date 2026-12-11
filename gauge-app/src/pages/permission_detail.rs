@@ -55,8 +55,8 @@ use crate::server::broad::{get_broad_access_options, remove_permission_broad, Br
 use crate::server::viewer::{use_viewer_access, viewer_now};
 use crate::server::{
     delete_permission, get_effective_holders, get_group, get_my_access, get_permission,
-    list_domains, remove_permission_group, remove_permission_user, search_principals,
-    update_permission, UpdatePermissionInput,
+    list_domains, remove_permission_group, remove_permission_service_user, remove_permission_user,
+    search_principals, update_permission, UpdatePermissionInput,
 };
 
 /// Tab values.
@@ -359,6 +359,11 @@ fn PermissionLoaded(
                     <Fact label="Domain">
                         <Link href=domain_href.clone()>{domain_name.clone()}</Link>
                     </Fact>
+                    <div data-testid="gauge-perm-created">
+                        <Fact label="Created">
+                            {date_view(row.with_value(|r| r.created_at.to_rfc3339()))}
+                        </Fact>
+                    </div>
                     <Show when=move || can_edit.get()>
                         <Fact label="Who has it">
                             <HolderCount permission_id=row.with_value(|r| r.id.clone()) />
@@ -715,10 +720,14 @@ fn AllowListTab(
             let permission_id = permission_id.clone();
             let principal = principal.clone();
             async move {
-                if principal.kind == PrincipalKind::Group {
-                    remove_permission_group(permission_id, principal.id).await
-                } else {
-                    remove_permission_user(permission_id, principal.id).await
+                match principal.kind {
+                    PrincipalKind::Group => {
+                        remove_permission_group(permission_id, principal.id).await
+                    }
+                    PrincipalKind::ServiceUser => {
+                        remove_permission_service_user(permission_id, principal.id).await
+                    }
+                    _ => remove_permission_user(permission_id, principal.id).await,
                 }
             }
         });
@@ -785,7 +794,6 @@ fn AllowListTab(
                                                 </TableRow>
                                             }.into_any();
                                         }
-                                        let removable = p.kind != PrincipalKind::ServiceUser;
                                         let when = since.get().get(&p.id).cloned();
                                         let kind = kind_word(&p.kind, p.owner_label.as_deref());
                                         let label = p.label.clone();
@@ -804,14 +812,12 @@ fn AllowListTab(
                                                     None => view! { <Caption1>"—"</Caption1> }.into_any(),
                                                 }}</TableCell>
                                                 <TableCell>
-                                                    {removable.then(|| view! {
-                                                        <Menu on_select=move |action: &str| if action == "remove" { open_remove(p.clone()) }>
-                                                            <MenuTrigger slot>
-                                                                <Button appearance=ButtonAppearance::Subtle icon=icondata::AiMoreOutlined attr:aria-label=menu_label.clone() />
-                                                            </MenuTrigger>
-                                                            <MenuItem value="remove">"Remove"</MenuItem>
-                                                        </Menu>
-                                                    })}
+                                                    <Menu on_select=move |action: &str| if action == "remove" { open_remove(p.clone()) }>
+                                                        <MenuTrigger slot>
+                                                            <Button appearance=ButtonAppearance::Subtle icon=icondata::AiMoreOutlined attr:aria-label=menu_label.clone() />
+                                                        </MenuTrigger>
+                                                        <MenuItem value="remove">"Remove"</MenuItem>
+                                                    </Menu>
                                                 </TableCell>
                                             </TableRow>
                                         }.into_any()
@@ -837,7 +843,8 @@ fn AllowListTab(
             />
             <GiveAccessDialog
                 open=add_open
-                service_users=false
+                service_users=true
+                allow_list=true
                 permission=Signal::derive(move || {
                     let r = row.get_value();
                     GivePermission {

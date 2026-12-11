@@ -1,6 +1,7 @@
 /**
  * Person pickers on Gauge's admin pages: permission grants to people and groups,
- * service users joining a group (and holding permissions through it), people-only
+ * service users joining a group (and holding permissions through it) or, from Give access,
+ * going straight on the allow list, people-only
  * owners, domain owners and the permission's owners group. Every scenario runs on a
  * desktop in light mode, a desktop in dark mode and a phone.
  */
@@ -17,6 +18,7 @@ import {
   pickPrincipal,
   pickerInput,
   pickerRow,
+  pickerRowsOfKind,
   searchPicker,
   searchPickerAnswered,
   useLook,
@@ -92,7 +94,7 @@ async function createDomain(page: Page, name: string) {
 }
 
 function serviceUserRows(list: import("@playwright/test").Locator) {
-  return list.locator('[data-testid="person-picker-row"][data-kind="service_user"]');
+  return pickerRowsOfKind(list, "service_user");
 }
 
 for (const look of LOOKS) {
@@ -123,7 +125,7 @@ for (const look of LOOKS) {
     test(`pw-gauge-grant-person-short-query-sad [${look}]`, async ({ page }) => {
       await createPermission(page, unique("PP-Short", look));
       const list = await searchPicker(page, ALLOW, "R");
-      await expect(list.locator('[data-testid="person-picker-row"][data-kind="user"]')).toHaveCount(0);
+      await expect(pickerRowsOfKind(list, "user")).toHaveCount(0);
       await expect(page.getByTestId("gauge-give-access-submit")).toBeDisabled();
     });
 
@@ -173,11 +175,25 @@ for (const look of LOOKS) {
       });
     });
 
-    test(`pw-gauge-grant-service-user-direct-sad [${look}]`, async ({ page }) => {
-      await createPermission(page, unique("PP-SU-Direct", look));
-      // Service users get permissions through groups, so the allow list never offers them.
+    test(`pw-gauge-give-service-user-direct-happy [${look}]`, async ({ page }) => {
+      await createPermission(page, unique("PP-SU-Give", look));
+      await page.keyboard.press("Escape");
+      // Give access puts a service user on the allow list just like a person, even when no
+      // group holds the permission.
+      await page.locator("#gauge-perm-give").getByRole("button", { name: "Give access" }).click();
       const list = await searchPickerAnswered(page, ALLOW, "agent");
-      await expect(serviceUserRows(list)).toHaveCount(0);
+      const agent = serviceUserRows(list).filter({ hasText: ADMIN_AGENT_NAME });
+      await expect(agent).toBeVisible({ timeout: 30_000 });
+      await clickRow(agent);
+      // Add to allow list's dialog stays in the page, closed; use the open one.
+      const submit = page.locator('[data-testid="gauge-give-access-submit"]:visible');
+      await expect(submit).toBeEnabled({ timeout: 30_000 });
+      await submit.click();
+      await expect(page.getByTestId("gauge-permission-notice")).toBeVisible({ timeout: 60_000 });
+      await page.locator("#gauge-perm-tabs").getByRole("tab", { name: /Allow list/ }).click();
+      await expect(
+        page.getByTestId("gauge-perm-allow").getByText("admin-agent", { exact: false }).first(),
+      ).toBeVisible({ timeout: 60_000 });
     });
 
     test(`pw-gauge-super-user-no-service-users-sad [${look}]`, async ({ page }) => {
@@ -200,7 +216,7 @@ for (const look of LOOKS) {
       let list = await searchPickerAnswered(page, OWNERS, "agent");
       await expect(serviceUserRows(list)).toHaveCount(0);
       list = await searchPickerAnswered(page, OWNERS, "Deployers");
-      await expect(list.locator('[data-testid="person-picker-row"][data-kind="extra"]')).toHaveCount(0);
+      await expect(pickerRowsOfKind(list, "extra")).toHaveCount(0);
 
       // Happy: a person becomes an owner.
       await pickPrincipal(page, OWNERS, "Rae", PEOPLE.requestor);
